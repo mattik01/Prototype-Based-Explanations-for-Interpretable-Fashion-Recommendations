@@ -23,7 +23,8 @@ produces, into ``<results_dir>/cold_eval/``:
 
 Guard rails: refuses ``use_bias != 0`` configs (a cold item's per-ID bias is an untrained zero —
 a silent depressant; see ``dc01_feature_composed_bias_gap.md``) unless a cold-bias policy is
-declared; tags+ids FeatureEmbedding configs (dc01 ``feature_item_proto`` / S0.4 ``lightfm`` /
+declared — the one declared policy is LightFM's feature-composed item bias (b_i = Σ_f b_f, its
+ID bias row following the cold ID-row convention below); tags+ids FeatureEmbedding configs (dc01 ``feature_item_proto`` / S0.4 ``lightfm`` /
 dc09 ``feature_user_item_proto``) MUST receive the cold ID-row step — the runner verifies it
 actually applied and aborts otherwise (F-S0-07(b), verified at dc01 SC.3); every metric divides
 by counted rows with a
@@ -91,7 +92,11 @@ def load_config(results_dir: str) -> dict:
     with open(os.path.join(results_dir, 'config.json')) as f:
         conf = json.load(f)
     use_bias = conf.get('rec_sys_param', {}).get('use_bias', 1)
-    if use_bias and float(use_bias) > 0:
+    # Declared cold-bias policy: with a FeatureEmbedding item branch RecSys composes the item bias
+    # from the item's features (Kula 2015, Eq. 1), so a cold item's bias is trained; its ID bias
+    # row gets the cold ID-row step together with the ID embedding row (_item_id_tables).
+    composed_item_bias = conf.get('ft_ext_param', {}).get('ft_type') in ('lightfm', 'lightfm_tags_hist')
+    if use_bias and float(use_bias) > 0 and not composed_item_bias:
         raise RuntimeError(
             f'cold eval REFUSED: config has use_bias={use_bias} but no declared cold-bias policy '
             f'(a cold item\'s per-ID bias is an untrained zero — a silent depressant; see '
@@ -212,6 +217,16 @@ def _find_feature_embedding(fe):
     return None
 
 
+def _item_id_tables(model: RecSys, fe: FeatureEmbedding):
+    """The tables holding per-item ID rows at ``fe.n_features + item``: the composition's and,
+    under LightFM's feature-composed bias (RecSys with use_bias), the width-1 bias table — a
+    cold item's ID bias is as untrained as its ID embedding row."""
+    tables = [fe.embedding_layer.weight.data]
+    if isinstance(getattr(model, 'item_bias', None), FeatureEmbedding):
+        tables.append(model.item_bias.embedding_layer.weight.data)
+    return tables
+
+
 @torch.no_grad()
 def drop_cold_id_rows(model: RecSys, variant_path: str):
     """ID-column-drop convention (S0.3 §5 / S0.4 §2, F-S0-13): zero the per-item ID embedding
@@ -224,7 +239,8 @@ def drop_cold_id_rows(model: RecSys, variant_path: str):
         return None
     cold = np.sort(pd.read_csv(os.path.join(variant_path, 'cold_items.csv'))['item_id'].to_numpy())
     idx = torch.as_tensor(cold) + fe.n_features
-    fe.embedding_layer.weight.data[idx] = 0.
+    for w in _item_id_tables(model, fe):
+        w[idx] = 0.
     return {'n_cold_id_rows_zeroed': int(len(cold)),
             'item_branch': type(model.item_feature_extractor).__name__}
 
@@ -298,8 +314,8 @@ def impute_cold_id_rows(model: RecSys, variant_path: str):
         return None
     cold = np.sort(pd.read_csv(os.path.join(variant_path, 'cold_items.csv'))['item_id'].to_numpy())
     warm = np.setdiff1d(np.arange(fe.n_objects), cold)
-    w = fe.embedding_layer.weight.data
-    w[torch.as_tensor(cold) + fe.n_features] = w[torch.as_tensor(warm) + fe.n_features].mean(dim=0)
+    for w in _item_id_tables(model, fe):
+        w[torch.as_tensor(cold) + fe.n_features] = w[torch.as_tensor(warm) + fe.n_features].mean(dim=0)
     return {'convention': 'impute_mean', 'n_cold_id_rows': int(len(cold)),
             'n_warm_rows_averaged': int(len(warm)),
             'item_branch': type(model.item_feature_extractor).__name__}

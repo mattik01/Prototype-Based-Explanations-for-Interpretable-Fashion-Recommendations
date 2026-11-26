@@ -3,7 +3,7 @@ from functools import partial
 import torch
 from torch import nn
 
-from feature_extraction.feature_extractors import FeatureExtractor
+from feature_extraction.feature_extractors import FeatureEmbedding, FeatureExtractor
 
 
 class RecSys(nn.Module):
@@ -37,8 +37,19 @@ class RecSys(nn.Module):
 
         if self.use_bias:
             self.user_bias = nn.Embedding(self.n_users, 1)
-            self.item_bias = nn.Embedding(self.n_items, 1)
-            self.global_bias = nn.Parameter(torch.zeros(1), requires_grad=True)
+            if isinstance(item_feature_extractor, FeatureEmbedding):
+                # LightFM (Kula 2015, Eq. 1): b_i = Σ_{f ∈ f_i} b_f. The item bias is composed from
+                # the same features as q_i (a width-1 twin of the item extractor, including the
+                # per-item ID row when used), and the score has no global term. b_u stays one
+                # scalar per user (in the lightfm rows a user's only feature is its indicator).
+                fe = item_feature_extractor
+                self.item_bias = FeatureEmbedding(self.n_items, fe.feature_ids, fe.n_features, 1,
+                                                  use_id_feature=fe.use_id_feature,
+                                                  feature_weights=fe.feature_weights)
+                self.global_bias = None
+            else:
+                self.item_bias = nn.Embedding(self.n_items, 1)
+                self.global_bias = nn.Parameter(torch.zeros(1), requires_grad=True)
 
         if self.loss_func_name == 'bce':
             self.rec_loss = partial(bce_loss, aggregator=self.loss_func_aggr)
@@ -65,7 +76,9 @@ class RecSys(nn.Module):
         """
         if self.use_bias:
             torch.nn.init.constant_(self.user_bias.weight, 0.)
-            torch.nn.init.constant_(self.item_bias.weight, 0.)
+            item_bias_table = self.item_bias.embedding_layer if isinstance(self.item_bias, FeatureEmbedding) \
+                else self.item_bias
+            torch.nn.init.constant_(item_bias_table.weight, 0.)
 
         self.user_feature_extractor.init_parameters()
         self.item_feature_extractor.init_parameters()
@@ -122,7 +135,9 @@ class RecSys(nn.Module):
 
         if self.use_bias:
             # Optional bias
-            dots = dots + u_bias + i_bias + self.global_bias
+            dots = dots + u_bias + i_bias
+            if self.global_bias is not None:
+                dots = dots + self.global_bias
 
         return dots
 

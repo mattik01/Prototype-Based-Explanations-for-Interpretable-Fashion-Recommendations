@@ -503,6 +503,8 @@ feature_user_proto_debug_hyper_params = {
 # - lightfm_tags_ids (use_id_feature=True): the strong feature-aware baseline (B5's best variant).
 # - lightfm_tags (use_id_feature=False): the feature-only baseline, natively cold-capable.
 # Bias-free fleet parity (base_param use_bias=0) is a declared deviation from B5's published form.
+# B5's form is available per run: with `--fix rec_sys_param.use_bias=1` RecSys composes the item
+# bias from the item's features (b_i = Σ_f b_f, Eq. 1) instead of one scalar per item ID.
 lightfm_tags_ids_hyper_params = {
     **base_hyper_params,
     'loss_func_aggr': 'mean',

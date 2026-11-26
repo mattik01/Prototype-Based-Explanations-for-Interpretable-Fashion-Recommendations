@@ -570,3 +570,9 @@ regression gate.
 
 ## feature_extraction/feature_extractor_factories.py (cosine_matmul switch, 2026-11-12)
 - The generic `'prototypes'` builder reads the optional `cosine_matmul` key (default False) and passes it to `PrototypeEmbedding`. Why: see feature_extractors.py entry.
+
+## rec_sys/rec_sys.py (LightFM feature-composed item bias, 2026-11-26)
+- `RecSys`: with `use_bias` on and a `FeatureEmbedding` as the item extractor (the `lightfm` rows), the item bias is a width-1 `FeatureEmbedding` over the same features (b_i = Σ_f b_f, plus the ID bias row when `use_id_feature`), zero-initialised, and the score has no global term (Kula 2015, Eq. 1). Every other model keeps the per-ID biases and the global term; `use_bias=0` builds no bias parameters, as before (dc_checks/s0 t16). Why: the bias-free LightFM rows deviate from the published model, and a per-ID item bias is untrained for cold items.
+
+## confs/hyper_params.py (LightFM feature-composed item bias, 2026-11-26)
+- Comment only: the lightfm rows stay `use_bias=0` by default; `--fix rec_sys_param.use_bias=1` selects the paper's bias.

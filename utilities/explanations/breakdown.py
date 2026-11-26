@@ -228,10 +228,13 @@ def _bias_lines(model, user_id: int, item_id: int) -> List[BreakdownLine]:
     with torch.no_grad():
         u_b = float(model.user_bias(torch.tensor([user_id])).squeeze())
         i_b = float(model.item_bias(torch.tensor([item_id])).squeeze())
-        g_b = float(model.global_bias.squeeze())
-    return [BreakdownLine("user bias b_u (rank-inert)", u_b),
-            BreakdownLine("item bias b_i (popularity dial — rank-relevant)", i_b),
-            BreakdownLine("global bias (rank-inert)", g_b)]
+        # LightFM's feature-composed bias (Kula 2015, Eq. 1) has no global term
+        g_b = None if model.global_bias is None else float(model.global_bias.squeeze())
+    lines = [BreakdownLine("user bias b_u (rank-inert)", u_b),
+             BreakdownLine("item bias b_i (popularity dial — rank-relevant)", i_b)]
+    if g_b is not None:
+        lines.append(BreakdownLine("global bias (rank-inert)", g_b))
+    return lines
 
 
 def _attach_bias(bd: "Breakdown", bias: List[BreakdownLine]) -> "Breakdown":
